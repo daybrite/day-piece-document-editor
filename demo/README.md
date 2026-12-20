@@ -51,3 +51,16 @@ day launch -t web-dom --script dayscript/demo.yaml
 The demo edits a bundled sample in memory. It has no accounts, analytics,
 remote editor service or automatic uploads. Edits are lost when you close
 the demo. The system keyboard and clipboard follow your device settings.
+
+## Extension pack
+
+The demo registers `resource/assets/extensions.zip` through Day's generated
+accessor. It contains Rust and JavaScript language data plus the Day palettes
+from `day-document-editor-extensions/demo.zip`. The demo starts in Rust with
+the system light or dark palette. See the [component guide](../README.md)
+for switching modes and building a custom registry.
+
+Day palettes © The Daybrite Project, SPDX-License-Identifier: CC-BY-SA-4.0.
+Microsoft VS Code data and upstream grammar authors retain their licenses.
+See `SOURCE.txt`, `LICENSE.txt`, `ThirdPartyNotices.txt` and the per-extension
+`cgmanifest.json` files inside the archive.

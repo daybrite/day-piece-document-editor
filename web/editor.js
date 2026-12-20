@@ -5,46 +5,23 @@ import {Compartment, EditorSelection, EditorState, Text} from '@codemirror/state
 import {Decoration, EditorView, MatchDecorator, ViewPlugin, drawSelection, highlightActiveLine, highlightActiveLineGutter,
   keymap, lineNumbers} from '@codemirror/view'
 import {defaultKeymap, historyKeymap, history, undo, redo, undoDepth, redoDepth,
-  addCursorBelow, simplifySelection, copyLineDown, toggleLineComment, selectAll} from '@codemirror/commands'
-import {indentUnit, HighlightStyle, syntaxHighlighting, bracketMatching, indentOnInput} from '@codemirror/language'
-import {tags} from '@lezer/highlight'
-import {rust} from '@codemirror/lang-rust'
-import {javascript} from '@codemirror/lang-javascript'
-import {markdown} from '@codemirror/lang-markdown'
-import {python} from '@codemirror/lang-python'
-import {html} from '@codemirror/lang-html'
-import {css} from '@codemirror/lang-css'
-import {yaml} from '@codemirror/lang-yaml'
-import {sql} from '@codemirror/lang-sql'
-import {xml} from '@codemirror/lang-xml'
-import {java} from '@codemirror/lang-java'
-import {go} from '@codemirror/lang-go'
-import {cpp} from '@codemirror/lang-cpp'
+  addCursorBelow, simplifySelection, copyLineDown, toggleComment, selectAll} from '@codemirror/commands'
+import {indentUnit} from '@codemirror/language'
+import {ExtensionRegistry} from './registry.js'
+import {support,syntaxRuntime} from './syntax.js'
 import {search, SearchQuery, setSearchQuery, findNext, findPrevious, replaceNext, replaceAll,
   selectMatches, selectNextOccurrence} from '@codemirror/search'
 import {indentMore, indentLess, moveLineUp, moveLineDown} from '@codemirror/commands'
-import {json} from '@codemirror/lang-json'
+import {unfoldAll, toggleFold} from '@codemirror/language'
 
 const main = document.querySelector('main')
 const menu = document.getElementById('menu')
 const help = document.getElementById('help')
-const languages = {rust, javascript, json, markdown, html, css, python, xml, sql, yaml, cpp, go, java,
-  typescript: () => javascript({typescript:true}), plain: () => []}
-const commands = {undo, redo, indentMore, indentLess, moveLineUp, moveLineDown, selectNextOccurrence, addCursor: addCursorBelow, singleCursor: simplifySelection,
-  duplicate: copyLineDown, comment: toggleLineComment, selectAll}
-const colors = HighlightStyle.define([
-  {tag: tags.heading, class: 'day-heading'},
-  {tag: tags.strong, fontWeight: 'bold'},
-  {tag: tags.emphasis, fontStyle: 'italic'},
-  {tag: [tags.link, tags.url], color: 'var(--accent)', textDecoration: 'underline'},
-  {tag: [tags.monospace, tags.tagName], color: 'var(--string)'},
-  {tag: [tags.processingInstruction, tags.meta], color: 'var(--muted)' },
-  {tag: [tags.keyword, tags.modifier, tags.bool], color: 'var(--keyword)'},
-  {tag: [tags.string, tags.character], color: 'var(--string)'},
-  {tag: [tags.number, tags.integer], color: 'var(--number)'},
-  {tag: [tags.typeName, tags.function(tags.variableName), tags.propertyName], color: 'var(--name)'},
-  {tag: tags.comment, color: 'var(--muted)', fontStyle: 'italic'}
-])
+let registry=new ExtensionRegistry()
+const languageSlot=new Compartment()
+let encoded=[]
+const commands = {toggleFold,unfoldAll,undo, redo, indentMore, indentLess, moveLineUp, moveLineDown, selectNextOccurrence, addCursor: addCursorBelow, singleCursor: simplifySelection,
+  duplicate: copyLineDown, comment: toggleComment, selectAll}
 let view, settings, revision = 0, pending = [], actions = [], chunks = [], notified = false
 
 // The native channel only wakes the Rust reader. The same request/reply
@@ -128,6 +105,7 @@ function highlights(words) {
 
 function mount() {
   const {labels, language, wrap, menuItems} = settings
+  registry.appearance(settings.theme,settings.dark)
   document.title = labels.editor
   help.textContent = labels.help
   menu.setAttribute('aria-label', labels.actions)
@@ -151,7 +129,7 @@ function mount() {
   view = new EditorView({
     parent: main, doc,
     extensions: [
-      highlights(settings.highlights), languages[language](), syntaxHighlighting(colors), bracketMatching(), indentOnInput(),
+      highlights(settings.highlights), syntaxRuntime, languageSlot.of(support(registry,language)),
       EditorState.allowMultipleSelections.of(true), history(), drawSelection(),
       lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(),
       wrap ? EditorView.lineWrapping : [],
@@ -187,6 +165,8 @@ function request(input) {
     view?.destroy()
     view = null
     settings = input
+    registry = new ExtensionRegistry()
+    encoded=[]
     menu.hidden = true
     document.documentElement.classList.toggle('dark', input.dark)
     revision = input.revision
@@ -196,33 +176,47 @@ function request(input) {
     notified = false
     return true
   }
+  if (input.op === 'extension') {
+    encoded.push(input.chunk)
+    if(input.end) {
+      const raw=atob(encoded.join(''))
+      registry.register(registry.packs.size,Uint8Array.from(raw,c=>c.charCodeAt(0)))
+      encoded=[]
+    }
+    return true
+  }
   if (input.op === 'append') {
     chunks.push(input.text)
     return true
   }
   if (input.op === 'mount') mount()
   if (!view) return null
-  if (input.dark !== undefined) document.documentElement.classList.toggle('dark', input.dark)
+  if (input.op==='read' && ['language','dark','theme'].some(k=>k in input)) {
+    for(const k of ['language','dark','theme']) if(k in input)settings[k]=input[k]
+    registry.appearance(settings.theme,settings.dark)
+    view.dispatch({effects:languageSlot.reconfigure(support(registry,settings.language))})
+  }
   for (const command of input.commands ?? []) run(command)
   notified = false
   // Keep each transaction until Rust acknowledges it, including edits made
   // during an in-flight evaluation. Positions refer to the pre-edit document.
   pending = pending.filter(tx => tx.revision > input.ack)
   const state = view.state, head = state.selection.main.head, line = state.doc.lineAt(head)
-  return {revision, actions: actions.splice(0), transactions: pending.slice(), line: line.number, column: head - line.from + 1,
+  const catalog = input.op==='mount' ?
+    {languages:[...registry.languages.keys()],themes:[...registry.themes.keys()]} : undefined
+  return {catalog, syntax:view.dom.dataset.syntax, revision, actions: actions.splice(0), transactions: pending.slice(), line: line.number, column: head - line.from + 1,
     cursors: state.selection.ranges.length, lines: state.doc.lines,
     canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0}
 }
 
 // A second, independent entry point for applications with multiple documents.
 // A tab retains an immutable EditorState (including history), never a hidden DOM.
-function create(parent, onUpdate) {
+function create(parent, onUpdate, extensions = new ExtensionRegistry()) {
   const preferences = new Compartment()
   function config(options) {
     const {language, wrap, numbers, spellcheck, label, indent, words, phrases} = options
-    const parser = Object.prototype.hasOwnProperty.call(languages, language) ? languages[language] : languages.plain
     const size = [2, 4, 8].includes(indent) ? indent : 4
-    return [parser(), highlights(words), numbers ? lineNumbers() : [], wrap ? EditorView.lineWrapping : [],
+    return [support(extensions,language), highlights(words), numbers ? lineNumbers() : [], wrap ? EditorView.lineWrapping : [],
       EditorState.tabSize.of(size), indentUnit.of(' '.repeat(size)),
       EditorView.contentAttributes.of({'aria-label':label, spellcheck:String(!!spellcheck),
         autocapitalize:spellcheck ? 'sentences' : 'off', autocorrect:spellcheck ? 'on' : 'off'}),
@@ -230,8 +224,7 @@ function create(parent, onUpdate) {
   }
   function state(text, options) {
     return EditorState.create({doc:text, extensions:[
-      preferences.of(config(options)), history(), search(), syntaxHighlighting(colors),
-      bracketMatching(), indentOnInput(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
+      preferences.of(config(options)), history(), search(), syntaxRuntime, drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
       EditorState.allowMultipleSelections.of(true), EditorView.clickAddsSelectionRange.of(e => e.altKey),
       keymap.of([{key:'Mod-d',run:selectNextOccurrence}, ...historyKeymap, ...defaultKeymap]),
       EditorView.updateListener.of(update => {
@@ -246,8 +239,7 @@ function create(parent, onUpdate) {
       editor.dispatch({effects:preferences.reconfigure(config(options))})
     },
     activate(snapshot, options) {
-      editor.setState(snapshot)
-      this.configure(options)
+      editor.setState(snapshot.update({effects:preferences.reconfigure(config(options))}).state)
       editor.requestMeasure()
     },
     execute(name) {
@@ -274,4 +266,4 @@ function create(parent, onUpdate) {
     }
   }
 }
-window.dayEditor = {request, create, languages:Object.keys(languages)}
+window.dayEditor = {request, create, ExtensionRegistry, extensionApi: 1}

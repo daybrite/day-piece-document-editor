@@ -52,4 +52,3 @@ main .cm-editor.cm-focused .cm-selectionBackground { background: var(--selection
   main .cm-editor .cm-cursor { border-color: CanvasText; }
 }
 main .day-highlight { font-weight: 650; text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
-.day-heading { font-weight: 720; color: var(--name); }

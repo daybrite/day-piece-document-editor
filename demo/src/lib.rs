@@ -4,19 +4,23 @@
 //! Native controls around an offline document editor.
 use day::prelude::*;
 use day_piece_document_editor::{
-    Command, Document, EditorOptions, Language, MenuAction, Status, document_editor,
+    Command, Document, EditorOptions, ExtensionRegistry, MenuAction, Status, document_editor,
 };
 
 day::resources!();
 day::day_start!(options: res::window_options(), root);
 
 pub fn root() -> impl Piece {
+    let pack = day::resource(res::assets::extensions_zip).expect("bundled extensions");
+    let mut extensions = ExtensionRegistry::new();
+    extensions.register(pack.as_slice());
     let sample = day::resource(res::assets::sequence_rs).expect("bundled sample");
     let document = Document::new(std::str::from_utf8(sample.as_slice()).expect("UTF-8 sample"));
     let (view, editor) = document_editor(
         document,
         EditorOptions {
-            language: Language::Rust,
+            extensions,
+            language: Some("rust".into()),
             highlights: vec!["fibonacci".into()],
             accessibility_label: Some(res::str::editor_label().format()),
             actions: vec![MenuAction::new(res::str::go_to_main().format(), |editor| {

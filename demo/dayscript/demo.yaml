@@ -16,6 +16,11 @@ flow:
       script: "String(document.querySelector('.cm-scroller').clientHeight > 100 && document.querySelectorAll('.day-highlight').length === 2)"
       text: "true"
   - assert_visible: { id: position }
+  - web_eval:
+      id: source
+      script: "String(document.querySelector('.cm-editor').dataset.syntax==='ready' && !!document.querySelector('.day-token'))"
+      text: "true"
+      timeout_secs: 20
   - screenshot: demo
   - tap: { id: cursor }
   - web_eval:

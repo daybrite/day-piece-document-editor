@@ -12,11 +12,12 @@
 //!
 //! ```no_run
 //! use day::prelude::*;
-//! use day_piece_document_editor::{document_editor, Document, EditorOptions, Language};
+//! use day_piece_document_editor::{document_editor, Document, EditorOptions, ExtensionRegistry};
 //!
-//! fn draft(text: &str) -> impl Piece {
+//! fn draft(text: &str, extensions: ExtensionRegistry) -> impl Piece {
 //!     let options = EditorOptions {
-//!         language: Language::Markdown,
+//!         extensions,
+//!         language: Some("markdown".into()),
 //!         wrap: true,
 //!         spellcheck: true,
 //!         ..EditorOptions::default()
@@ -50,41 +51,47 @@ mod bundled {
     day::resources!();
 }
 
-/// Syntax parser for a single document. Choose explicitly when opening a file.
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+/// Protocol version exposed as `window.dayEditor.extensionApi` by the bundled site.
+pub const EXTENSION_API_VERSION: u32 = 1;
+
+/// Ordered, data-only extensions for one editor. Empty by default.
+///
+/// Supply a UTF-8 `TextMate` grammar (JSON or XML plist), a VS Code color
+/// theme, or a ZIP/VSIX with declarative contributions. Load bundled
+/// resources via the host app's generated asset constants.
+/// Each pack is limited to 8 MiB compressed and 16 MiB expanded.
+/// An invalid pack or duplicate identifier fails initialization.
+#[derive(Clone, Default)]
+pub struct ExtensionRegistry {
+    packs: Vec<Rc<[u8]>>,
+}
+
+impl ExtensionRegistry {
+    /// Create an editor catalog with plain text and no language extensions.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queue an immutable copy of the data for validation in the editor runtime.
+    pub fn register(&mut self, data: &[u8]) {
+        self.packs.push(Rc::from(data));
+    }
+}
+
+/// Availability of syntax coloring, independent of the ability to edit text.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum Language {
-    /// Plain text without a syntax parser.
-    #[default]
+pub enum Highlighting {
+    /// Plain text or no matching language in the registry.
     Plain,
-    /// Rust source.
-    Rust,
-    /// JavaScript source.
-    Javascript,
-    /// JSON data.
-    Json,
-    /// Markdown source with styled headings, emphasis and links.
-    Markdown,
-    /// HTML markup.
-    Html,
-    /// CSS stylesheets.
-    Css,
-    /// Python source.
-    Python,
-    /// YAML data.
-    Yaml,
-    /// SQL statements using the default `CodeMirror` dialect.
-    Sql,
-    /// XML markup.
-    Xml,
-    /// Java source.
-    Java,
-    /// Go source.
-    Go,
-    /// C and C++ source using the C++ grammar.
-    Cpp,
-    /// TypeScript source.
-    Typescript,
+    /// The background tokenizer is catching up to the viewport.
+    Loading,
+    /// A distant viewport has provisional colors while earlier lines are being parsed.
+    Preview,
+    /// Tokenization completed for the viewport.
+    Ready,
+    /// The worker, WebAssembly or grammar failed. Text editing remains available.
+    Unavailable,
 }
 
 /// Built-in operations for [`EditorController::execute`] and [`EditorOptions::menu`].
@@ -101,7 +108,7 @@ pub enum Command {
     SingleCursor,
     /// Copy the selected lines below themselves.
     Duplicate,
-    /// Toggle a line comment if the active parser defines one.
+    /// Toggle comments using the active language configuration.
     Comment,
     /// Select the entire document.
     SelectAll,
@@ -113,6 +120,8 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Position {
+    /// Last reported state of the background tokenizer.
+    pub syntax: Highlighting,
     /// Document revision, unchanged by selection-only moves.
     pub revision: u64,
     /// One-based line containing the primary caret.
@@ -144,13 +153,22 @@ pub enum Status {
 
 #[derive(Deserialize)]
 struct Update {
+    catalog: Option<Catalog>,
     #[serde(flatten)]
     position: Position,
     transactions: Vec<document::Transaction>,
     actions: Vec<usize>,
 }
 
+#[derive(Default, Deserialize)]
+struct Catalog {
+    languages: Vec<String>,
+    themes: Vec<String>,
+}
+
 enum Event {
+    Language(String),
+    Palette(String),
     Read,
     Execute(Command),
     GoTo(usize),
@@ -161,12 +179,30 @@ enum Event {
 /// Commands stop being processed when the owning Day scope is disposed.
 #[derive(Clone)]
 pub struct EditorController {
+    catalog: Rc<RefCell<Catalog>>,
     document: Rc<RefCell<Document>>,
     status: Signal<Status>,
     events: UnboundedSender<Event>,
 }
 
 impl EditorController {
+    /// Registered language IDs, excluding plain text. Available after loading.
+    pub fn languages(&self) -> Vec<String> {
+        self.catalog.borrow().languages.clone()
+    }
+    /// Registered theme IDs. Available after loading.
+    pub fn themes(&self) -> Vec<String> {
+        self.catalog.borrow().themes.clone()
+    }
+    /// Change the grammar without resetting undo history. Use `plain` to disable syntax.
+    pub fn set_language(&self, id: impl Into<String>) {
+        let _ = self.events.unbounded_send(Event::Language(id.into()));
+    }
+    /// Select a theme by ID or use `system` to follow the platform.
+    pub fn set_theme(&self, id: impl Into<String>) {
+        let _ = self.events.unbounded_send(Event::Palette(id.into()));
+    }
+
     /// Reactive status. The revision refers to the last synchronized snapshot.
     pub fn status(&self) -> Status {
         self.status.get()
@@ -211,8 +247,12 @@ impl MenuAction {
 /// line numbers, no wrapping, no spelling request and the standard editor menu.
 #[derive(Default)]
 pub struct EditorOptions {
-    /// Grammar used for highlighting, indentation and comments.
-    pub language: Language,
+    /// Extension data supplied by the host.
+    pub extensions: ExtensionRegistry,
+    /// Registered language identifier. Missing or unknown IDs use plain text.
+    pub language: Option<String>,
+    /// Registered color theme identifier. By default follow system appearance.
+    pub theme: Option<String>,
     /// Soft-wrap long lines without inserting line breaks.
     pub wrap: bool,
     /// Request the browser's native spelling service. Availability depends on
@@ -247,7 +287,7 @@ impl EditorOptions {
             ];
         }
         json!({
-            "op":"begin", "revision":revision, "language":self.language,
+            "op":"begin", "revision":revision, "language":self.language,"theme":self.theme,
             "custom": self.actions.iter().map(|a| &a.label).collect::<Vec<_>>(),
             "wrap":self.wrap, "spellcheck": self.spellcheck, "menuItems":items, "highlights":self.highlights, "dark":day::dark_mode(),
             "labels": {
@@ -282,6 +322,7 @@ pub fn document_editor(document: Document, options: EditorOptions) -> (WebView, 
     let status = Signal::new(Status::Loading);
     let settings = options.settings(document.revision());
     let controller = EditorController {
+        catalog: Rc::default(),
         document: Rc::new(RefCell::new(document)),
         status,
         events: events.clone(),
@@ -304,7 +345,7 @@ pub fn document_editor(document: Document, options: EditorOptions) -> (WebView, 
         // instead of depending on the ordering of navigation callbacks.
         day::sleep(1).await;
         let initial = handle.snapshot();
-        if !initialize(js, settings, &initial).await {
+        if !initialize(js, settings, &initial, &options.extensions).await {
             status.set(Status::Unavailable);
             return;
         }
@@ -330,6 +371,9 @@ pub fn document_editor(document: Document, options: EditorOptions) -> (WebView, 
                 status.set(Status::OutOfSync);
                 break;
             }
+            if let Some(catalog) = update.catalog {
+                handle.catalog.replace(catalog);
+            }
             if status.get_untracked() != Status::Ready(update.position) {
                 status.set(Status::Ready(update.position));
             }
@@ -347,6 +391,8 @@ pub fn document_editor(document: Document, options: EditorOptions) -> (WebView, 
             while let Some(next) = event {
                 match next {
                     Event::Read => (),
+                    Event::Palette(key) => input["theme"] = json!(key),
+                    Event::Language(key) => input["language"] = json!(key),
                     Event::Theme(dark) => input["dark"] = json!(dark),
                     Event::Execute(command) => commands.push(json!(command)),
                     Event::GoTo(line) => commands.push(json!({"line":line})),
@@ -377,11 +423,29 @@ async fn request(js: JsHandle, input: &Value) -> Result<String, day_piece_webvie
     js.eval(format!("window.dayEditor.request({input})")).await
 }
 
-async fn initialize(js: JsHandle, settings: Value, document: &Document) -> bool {
+async fn initialize(
+    js: JsHandle,
+    settings: Value,
+    document: &Document,
+    extensions: &ExtensionRegistry,
+) -> bool {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     for _ in 0..300 {
         if js.eval("Boolean(window.dayEditor)").await.as_deref() == Ok("true") {
             if request(js, &settings).await.is_err() {
                 return false;
+            }
+            for pack in &extensions.packs {
+                if pack.is_empty() || pack.len() > 8 * 1024 * 1024 {
+                    return false;
+                }
+                let mut chunks = pack.chunks(96 * 1024).peekable();
+                while let Some(bytes) = chunks.next() {
+                    let part = json!({"op":"extension","chunk":STANDARD.encode(bytes),"end":chunks.peek().is_none()});
+                    if request(js, &part).await.as_deref() != Ok("true") {
+                        return false;
+                    }
+                }
             }
             // Every rope chunk ends at a scalar boundary. Keep the startup
             // bridge payload bounded even when the document is very large.

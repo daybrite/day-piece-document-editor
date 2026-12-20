@@ -8,8 +8,8 @@ or code. The document model stores text. Each view keeps its editing history.
 Rich formatting and page layout for word processing are future work.
 
 [Run the demo](https://github.com/daybrite/day-piece-document-editor/tree/main/demo) to edit a Rust program, add cursors, duplicate lines,
-undo and redo, and invoke an application command from the context menu. All editor
-resources ship with the piece. Building an app requires no npm step, CDN, local
+undo and redo, and invoke an application command from the context menu. The editor engine ships with the piece.
+Each host supplies its choice of languages and themes. Building an app requires no npm step, CDN, local
 server or network access to an editor service.
 
 The editor uses CodeMirror 6 inside the platform browser provided by
@@ -52,12 +52,12 @@ The [demo](https://github.com/daybrite/day-piece-document-editor/blob/main/demo/
 provide a localized accessible name, and observe the status without reading the
 whole document.
 
-- The default is `Language::Plain`. Choose `Language::Markdown` for Markdown source.
+- The default is plain text. For Markdown source, register a pack containing
+  the `markdown` language and set `language: Some("markdown".into())`.
   Set `spellcheck: true` to request the system spelling service and keep its native
   context menu. Platform support and available dictionaries vary. Shift+F10 and
   `Command::Menu` still reach application actions.
-- The language enum also covers Rust, JavaScript, TypeScript, Python, HTML, CSS,
-  JSON, YAML, SQL, XML, Java, Go and C++. `highlights` adds case-sensitive
+- `highlights` adds case-sensitive
   identifier matches over the visible text, including inside strings and comments.
   The matcher treats supplied words as data. Enable `wrap` for soft wrapping.
 - Use Alt/Option-click or the add-cursor command. The primary caret determines the
@@ -69,6 +69,81 @@ whole document.
 - Set menu order with `EditorOptions::menu`. Additional localized Rust actions
   appear after the built-ins. Callbacks run on the UI thread and receive the
   controller after the accompanying edits have been applied.
+
+## Languages and themes
+
+This is a breaking change from 0.1. An empty registry has no syntax definitions.
+Replace `Language::Rust` with a registered ID. Copy the demo's `extensions.zip`
+into the host's `resource/assets/` and use the generated Day accessor.
+
+```rust
+use day_piece_document_editor::{Document, EditorOptions, ExtensionRegistry, document_editor};
+
+let bytes = day::resource(res::assets::extensions_zip).expect("extensions");
+let mut extensions = ExtensionRegistry::new();
+extensions.register(bytes.as_slice());
+let (view, controller) = document_editor(Document::new(text), EditorOptions {
+    extensions,
+    language: Some("rust".into()),
+    theme: Some("forest".into()),
+    ..Default::default()
+});
+```
+
+`register` queues a copy. Validation runs in the site during startup. Invalid
+pack structure or duplicate IDs fail initialization. After `Status::Ready`,
+inspect `controller.languages()` and `controller.themes()`. Call
+`set_language("plain")` or `set_theme("system")` to restore defaults. Changing
+either preserves text, selections and undo. Unknown language IDs give plain text.
+The system choice takes the first matching light or dark palette, falling back
+to the host CSS. `Position.syntax` reports coloring independently of editing.
+
+### Accepted extension data
+
+- Supply UTF-8 TextMate JSON with `scopeName` and `patterns`. The ID strips a
+  leading `source.` or `text.`. Optional `name` and `fileTypes` provide a label
+  and suffixes. XML plist grammars with a literal `scopeName` are also accepted.
+  For XML file associations and labels use a manifest.
+- Supply a named VS Code color theme in JSON or JSONC. The adapter reads
+  `tokenColors`, TextMate selectors, foreground, background and font styles.
+  It maps selected workbench colors to the editor and host CSS, including
+  `editor.background`, `editor.foreground`, selection, current line and panels.
+  Theme files in archives can include other relative JSON files up to eight
+  levels deep. Semantic tokens, icon themes and external theme URLs are outside
+  this interface.
+- A ZIP or VSIX can have `package.json` at its root or one directory down.
+  Use VS Code `contributes.languages`, `grammars` and `themes`. Include all
+  referenced data within the package. Declare each selectable language with
+  an ID and a grammar referencing it. Other scopes can serve as dependencies.
+  Declared injections and referenced scopes resolve from enabled packs.
+  The runtime never starts extension code or downloads dependencies.
+- Language configuration supports line and block comments, common single-character
+  bracket pairs, auto-closing and surrounding, indentation hints, region marker
+  folding and double-click `wordPattern` selection. Regex hints are computed in
+  the highlighted window. Both fold markers must be available. Complex pair
+  conditions, full VS Code indentation behavior, snippets and language services
+  are outside this subset.
+- Use trusted sources. Archives are processed in memory. The registry limits
+  each input to 8 MiB, 512 entries and 16 MiB expanded, with 128 packs and
+  32 MiB expanded overall. It rejects absolute and parent paths and collisions
+  with installed IDs or scopes, including disabled packs. A grammar can pass
+  structural checks and still fail during compilation or take excessive time.
+
+### Coloring large documents
+
+A dedicated blob worker uses `vscode-textmate` with WebAssembly and Oniguruma.
+The view supplies line batches on request and renders decorations around the
+viewport. The worker saves bounded line-start states, invalidates them after
+edits and reuses the unchanged suffix when states converge. Superseded replies
+are discarded. A jump over 2,048 unscanned lines can show provisional colors
+from a neutral state while the worker catches up. An open multiline construct
+can therefore change color between `Preview` and `Ready`.
+
+Lines over 20,000 UTF-16 units and lines exceeding the tokenizer's soft time
+budget can lose colors and affect later multiline state. A worker response
+timeout, unsupported WebAssembly or grammar failure produces `Unavailable`
+while the document stays editable. `Ready` means the viewport pass finished.
+It does not guarantee that every line matched or that a full document scan ran.
 
 ## Document synchronization
 
@@ -102,7 +177,7 @@ Bind a `JsHandle` and a `WebChannel` from a WebView release supporting channels.
 Install only bundled application code after the channel becomes ready and send
 file contents as data. The site ignores external and app links.
 
-The page exposes `window.dayEditor.create(parent, onUpdate)`. This creates a
+The page exposes `window.dayEditor.create(parent, onUpdate, registry)`. This creates a
 single view with independent, reusable CodeMirror states. Keep the returned object
 and call its methods from trusted page code.
 
@@ -116,7 +191,7 @@ and call its methods from trusted page code.
 | `view` | The live CodeMirror EditorView. The caller owns the surrounding UI and can destroy it on teardown. |
 
 The update handler receives the new state and a document-changed flag.
-`window.dayEditor.languages` supplies the supported identifiers. The options are
+The options are
 `language`, `wrap`, `spellcheck`, `numbers`, `indent` (2, 4 or 8 spaces), `words`,
 `label` and optional CodeMirror `phrases`. Style the host with the variables
 in [editor.css](https://github.com/daybrite/day-piece-document-editor/blob/main/resource/assets/day-piece-document-editor/editor.css). When using
@@ -128,20 +203,32 @@ from the host and pass document text as data. Retain the latest state for the
 outgoing tab before activating another one.
 
 ```js
-function openDraft(parent, label, text) {
+function openDraft(parent, label, text, packBytes, dark) {
+  const registry = new window.dayEditor.ExtensionRegistry()
+  registry.register('app', packBytes) // Uint8Array containing a Markdown pack
+  registry.appearance('system', dark)
   const options = {language: 'markdown', label, wrap: true, spellcheck: true}
   let current
-  const editor = window.dayEditor.create(parent, state => { current = state })
+  const editor = window.dayEditor.create(parent, state => { current = state }, registry)
   current = editor.state(text, options)
   editor.activate(current, options)
   return {editor, read: () => current.doc.toString()}
 }
 ```
 
-The `language` values are the lowercase names of the Rust variants. Use
-`window.dayEditor.languages` to enumerate them. The command names are
+Read the `registry.languages` and `registry.themes` maps or call
+`registry.detect(filename)`. Exact names take precedence over the longest
+suffix, case-insensitively. Use `registry.enable(key, enabled)` and
+`registry.remove(key)` for user packs. After a change, call
+`registry.appearance(themeId, dark, overrides)` then `editor.configure(options)`.
+The optional overrides are hex colors for `keyword`, `string` and `highlight`.
+The page can compare `window.dayEditor.extensionApi` with Rust's
+`EXTENSION_API_VERSION`. Watch `.cm-editor[data-syntax]` for `plain`,
+`loading`, `preview`, `ready` or `unavailable` and listen for `day-syntax-error`.
+
+The command names are
 `undo`, `redo`, `indentMore`, `indentLess`, `moveLineUp`, `moveLineDown`,
-`selectNextOccurrence`, `addCursor`, `singleCursor`, `duplicate`, `comment`
+`selectNextOccurrence`, `addCursor`, `singleCursor`, `duplicate`, `comment`, `toggleFold`, `unfoldAll`
 and `selectAll`. The return value indicates whether the command ran.
 
 ## Validation
@@ -159,6 +246,12 @@ npm test
 npm run benchmark
 ```
 
+`npm test` also exercises registration, malformed archives, TextMate JSON and
+plist, theme includes, comments, folding, incremental multiline edits, large
+jumps and worker failure. To exercise every mode and theme in the sample,
+run `node extensions.test.mjs ../../Day-Editor/resource/assets/extensions.zip`
+from `web/` with the two checkouts side by side.
+
 The browser test loads the actual Day web build with requests served from its
 local dist directory. It checks the named multiline editor, token decorations,
 two-cursor emoji insertion, synchronized byte counts, undo/redo, keyboard and
@@ -171,7 +264,7 @@ They exclude native startup, transfer into the page and full syntax parsing.
 The document still has to fit in memory in both the browser and Rust. Giant
 single lines and very large pastes are separate performance risks.
 
-For adapter changes, edit `web/editor.js`, then run `npm run build` in `web/`.
+For adapter changes, edit the sources in `web/`, then run `npm run build` in `web/`.
 Keep the rebuilt bundle and generated third-party notices together. Rebuild the
 Day demo before running the browser tests again.
 
@@ -193,5 +286,5 @@ HarmonyOS screen reader on the target engines.
 ## Licensing
 
 Original code is MPL-2.0. The Daybrite Project's original catalogs, demo sample,
-artwork and web presentation resources are CC-BY-SA-4.0. CodeMirror, Lezer and
+artwork and web presentation resources are CC-BY-SA-4.0. CodeMirror, vscode-textmate, Oniguruma and
 their dependencies retain their [upstream licenses](https://github.com/daybrite/day-piece-document-editor/blob/main/resource/assets/day-piece-document-editor/LICENSES.txt).

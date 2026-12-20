@@ -15,7 +15,7 @@ for (const engine of [chromium, webkit]) {
     const errors = []
     page.on('pageerror', e => { console.error(e.message); errors.push(e.message) })
     page.on('console', m => { if(m.type() === 'error') console.error(m.text().slice(0,500)) })
-    await page.route('**/*', async route => {
+    await page.route(/^https?:/, async route => {
       const url = new URL(route.request().url())
       const path = resolve(dist, url.pathname === '/' ? 'index.html' : '.' + url.pathname)
       if (url.origin !== origin || !path.startsWith(dist + sep)) return route.abort()
@@ -34,6 +34,7 @@ for (const engine of [chromium, webkit]) {
       throw error
     }
     assert.equal(await box.getAttribute('aria-multiline'), 'true')
+    await frame.locator('.cm-editor[data-syntax=ready] .day-token').first().waitFor({timeout:10000})
     const before = await box.innerText()
     assert.match(before,/fn fibonacci/)
     assert.equal(await box.locator('.day-highlight').count(),2)
