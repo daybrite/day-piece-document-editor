@@ -1,0 +1,13 @@
+# Copyright © The Daybrite Project, SPDX-License-Identifier: CC-BY-SA-4.0
+[storefront.metadata]
+name = "Document Editor"
+privacy-url = "https://github.com/daybrite/day-piece-document-editor/blob/main/demo/README.md#privacy"
+subtitle = "Try editing with Day"
+short = "Edit a Rust sample with syntax colors, multiple cursors and custom commands."
+description = """
+Explore an offline document editor embedded in a Day app. Add a cursor to
+edit two lines together, follow the selection in the status bar and use the
+Actions menu to jump to the main function. Edits last until you close the demo.
+"""
+keywords = ["demo", "editing", "text", "rust"]
+release-notes = "Try multi-cursor editing and syntax highlighting in a local document."

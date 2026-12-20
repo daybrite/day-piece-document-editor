@@ -1,0 +1,55 @@
+/* Copyright © The Daybrite Project
+   SPDX-License-Identifier: CC-BY-SA-4.0 */
+:root {
+  color-scheme: light;
+  --paper: #f9fafc; --ink: #212c40; --muted: #54667b; --edge: #dbe3ec;
+  --active: #e9f1fb; --selection: #b4d6ff; --accent: #145eab;
+  --keyword: #813cab; --string: #006950; --number: #a04800; --name: #1253a0;
+}
+:root.dark {
+  color-scheme: dark;
+  --paper: #141a24; --ink: #dce6f5; --muted: #a1b3c7; --edge: #2e394b;
+  --active: #202c40; --selection: #344f79; --accent: #8bc4ff;
+  --keyword: #d9a7ff; --string: #86e0bd; --number: #ffbb88; --name: #93caff;
+}
+/* A percentage chain through body can resolve to zero in Android WebView. */
+main { position: fixed; inset: 0; }
+main .cm-editor { height: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); overflow: hidden; }
+main .cm-editor .cm-scroller {
+  font: 0.9375rem/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  height: auto; min-height: 0; flex: 1 1 0; overflow: auto;
+}
+main .cm-editor .cm-content { padding: 12px 0; caret-color: var(--accent); }
+main .cm-editor .cm-line { padding: 0 14px; }
+main .cm-editor .cm-gutters {
+  color: var(--muted); background: var(--paper); border-right: 1px solid var(--edge);
+  padding: 0 6px;
+}
+main .cm-editor .cm-activeLine, main .cm-editor .cm-activeLineGutter { background-color: var(--active); }
+main .cm-editor.cm-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+main .cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
+main .cm-editor .cm-selectionBackground,
+main .cm-editor.cm-focused .cm-selectionBackground { background: var(--selection); }
+#menu {
+  position: fixed; z-index: 30; overflow: auto; max-height: calc(100% - 16px);
+  max-width: calc(100% - 16px); box-sizing: border-box; padding: 5px;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--paper);
+  box-shadow: 0 6px 20px #0003;
+}
+#menu button {
+  display: block; text-align: start; border: none; font: 0.9375rem system-ui;
+  padding: 8px 16px; min-height: 36px; width: 100%; border-radius: 5px;
+  color: inherit; background: transparent;
+}
+#menu button:focus, #menu button:hover { background: var(--active); outline-color: var(--accent); }
+@media (pointer: coarse) {
+  #menu button { min-height: 44px; }
+  main .cm-editor .cm-scroller { font-size: 1rem; }
+}
+@media (forced-colors: active) {
+  main .cm-editor .cm-selectionBackground { forced-color-adjust: none; background: Highlight !important; }
+  main .cm-editor .cm-cursor { border-color: CanvasText; }
+}
+main .day-highlight { font-weight: 650; text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+.day-heading { font-weight: 720; color: var(--name); }

@@ -1,0 +1,48 @@
+# Synthetic test expectations for the English demo. Read-only probes can
+# safely retry while the native web view starts and Day applies responses.
+flow:
+  - wait_for: { id: source }
+  - web_eval:
+      id: source
+      script: "document.querySelector('[role=textbox]')?.getAttribute('aria-label')"
+      text: "Rust source"
+      timeout_secs: 45
+  - web_eval:
+      id: source
+      script: "String(document.querySelector('.cm-content').textContent.includes('fn fibonacci'))"
+      text: "true"
+  - web_eval:
+      id: source
+      script: "String(document.querySelector('.cm-scroller').clientHeight > 100 && document.querySelectorAll('.day-highlight').length === 2)"
+      text: "true"
+  - assert_visible: { id: position }
+  - screenshot: demo
+  - tap: { id: cursor }
+  - web_eval:
+      id: source
+      script: "String(document.querySelectorAll('.cm-cursor').length)"
+      text: "2"
+  - tap: { id: actions }
+  - web_eval:
+      id: source
+      script: "document.activeElement.textContent"
+      text: "Add cursor below"
+  - screenshot: menu
+  - web_eval:
+      id: source
+      script: "document.querySelectorAll('[role=menuitem]')[2].click(); 'ok'"
+      text: "ok"
+  - web_eval:
+      id: source
+      script: "String(document.querySelectorAll('.cm-line')[2].textContent.includes('Copyright'))"
+      text: "true"
+  - tap: { id: undo }
+  - web_eval:
+      id: source
+      script: "String(document.querySelectorAll('.cm-line')[2].textContent.length)"
+      text: "0"
+  - tap: { id: redo }
+  - web_eval:
+      id: source
+      script: "String(document.querySelectorAll('.cm-line')[2].textContent.includes('Copyright'))"
+      text: "true"

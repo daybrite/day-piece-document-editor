@@ -1,0 +1,89 @@
+# Copyright © The Daybrite Project, SPDX-License-Identifier: MPL-2.0
+name: ci
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "25 3 * * *"
+      timezone: America/New_York
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - id: deps
+        uses: daybrite/actions/.github/actions/day-deps@v1
+        with:
+          day-deps: published
+      - uses: daybrite/actions/.github/actions/setup-day-cli@v1
+        with:
+          version: ${{ steps.deps.outputs.cli }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Check public API documentation
+        env:
+          RUSTDOCFLAGS: -D warnings -D missing_docs
+        run: cargo doc --no-deps
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check reproducible offline bundle and license inventory
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          git diff --exit-code -- ../resource/assets
+      - name: Build web demo
+        working-directory: demo
+        run: '"$DAY_BIN" build -t web-dom'
+      - name: Test the actual demo in Chromium and WebKit
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium webkit
+          npm test
+  demo:
+    uses: daybrite/actions/.github/workflows/dayapp.yml@v1
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    secrets: inherit
+    with:
+      project-path: demo
+      targets: all
+      day-deps: published
+      target-packages: |
+        windows-winui: webview2-runtime
+      scripts: dayscript/demo.yaml
+      themes: light dark
+      locales: en
+      preflight-checks: fmt, clippy, test
+  publish:
+    needs: [runtime, demo]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Match the tag to the crate version
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[0].version')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: daybrite/actions/.github/actions/publish-crates@v1
+        with:
+          path: .
+          verify: "true"
