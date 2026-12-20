@@ -61,6 +61,7 @@ jobs:
     with:
       project-path: demo
       targets: all
+      deploy-web: true
       day-deps: published
       target-packages: |
         windows-winui: webview2-runtime

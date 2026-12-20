@@ -7,8 +7,10 @@ An experimental document editor for Day apps. Use it for plain text, Markdown so
 or code. The document model stores text. Each view keeps its editing history.
 Rich formatting and page layout for word processing are future work.
 
-[Run the demo](https://github.com/daybrite/day-piece-document-editor/tree/main/demo) to edit a Rust program, add cursors, duplicate lines,
-undo and redo, and invoke an application command from the context menu. The editor engine ships with the piece.
+[Try the live demo](https://daybrite.github.io/day-piece-document-editor/) or
+[run it locally](https://github.com/daybrite/day-piece-document-editor/tree/main/demo).
+Edit a Rust program, add cursors, duplicate lines, undo and redo, and invoke an
+application command from the context menu. The editor engine ships with the piece.
 Each host supplies its choice of languages and themes. Building an app requires no npm step, CDN, local
 server or network access to an editor service.
 

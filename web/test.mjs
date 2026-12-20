@@ -7,7 +7,8 @@ import {resolve, sep} from 'node:path'
 import {readFile} from 'node:fs/promises'
 
 const dist = resolve('../demo/build/day/cargo/web-dom/debug/dist')
-const origin = 'https://fixture.invalid'
+// Mount under the GitHub Pages project path so root-relative asset URLs fail here.
+const site = new URL('https://fixture.invalid/day-piece-document-editor/')
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch()
   try {
@@ -17,14 +18,15 @@ for (const engine of [chromium, webkit]) {
     page.on('console', m => { if(m.type() === 'error') console.error(m.text().slice(0,500)) })
     await page.route(/^https?:/, async route => {
       const url = new URL(route.request().url())
-      const path = resolve(dist, url.pathname === '/' ? 'index.html' : '.' + url.pathname)
-      if (url.origin !== origin || !path.startsWith(dist + sep)) return route.abort()
+      if (url.origin !== site.origin || !url.pathname.startsWith(site.pathname)) return route.abort()
+      const path = resolve(dist, url.pathname.slice(site.pathname.length) || 'index.html')
+      if (!path.startsWith(dist + sep)) return route.abort()
       try {
         await readFile(path)
         return route.fulfill({path})
       } catch { return route.fulfill({status:404}) }
     })
-    await page.goto(origin)
+    await page.goto(site.href)
     const frame = page.frameLocator('iframe')
     const box = frame.getByRole('textbox', {name:'Rust source'})
     try {
